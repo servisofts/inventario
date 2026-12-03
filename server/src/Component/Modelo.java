@@ -1038,7 +1038,8 @@ public class Modelo {
 
     /**
      * Mercadería en tránsito al anular una compra: si algún lote ya tiene recepciones, se rechaza (hay que anular
-     * primero las recepciones). Si no, los lotes en tránsito quedan con estado 0. No tienen cardex que revertir: el
+     * primero las recepciones). Movimientos que se compensan en el almacén (una venta y su anulación, tras anular la
+     * recepción) no cuentan. Si no, los lotes en tránsito quedan con estado 0. No tienen cardex que revertir: el
      * asiento lo invierte contabilidad por tags.linea = "transito".
      */
     static void anularLotesTransito(ConectInstance conectInstance, String key_compra_venta) throws Exception {
@@ -1050,7 +1051,8 @@ public class Modelo {
                       and p.estado_transito is not null
                       and (p.estado_transito <> 'en_transito'
                            or exists (select 1 from inventario_cardex ic
-                                      where ic.key_producto = p.key and ic.estado > 0))
+                                      where ic.key_producto = p.key and ic.estado > 0
+                                      group by ic.key_almacen having abs(sum(ic.cantidad)) > 0.000001))
                 """.formatted(key_compra_venta));
         if (recibidos != null && recibidos.optInt("cantidad", 0) > 0) {
             throw new Exception("La compra tiene mercadería en tránsito ya recibida. Anule primero las recepciones.");
