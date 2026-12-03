@@ -66,6 +66,9 @@ public class Producto {
             case "recepcionTransito":
                 Component.Operations.RecepcionTransito.recepcionTransito(obj, session);
                 break;
+            case "anularRecepcionTransito":
+                Component.Operations.RecepcionTransito.anularRecepcionTransito(obj, session);
+                break;
         }
     }
 

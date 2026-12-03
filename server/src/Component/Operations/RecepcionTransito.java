@@ -242,7 +242,9 @@ public class RecepcionTransito {
                     totalAsiento = totalAsiento.add(montoTransito);
                 }
 
-                if (cantidad.signum() > 0) {
+                // Un cardex por lote y recepción, también con cantidad 0 cuando solo se decide el faltante: guarda el
+                // precio anterior y el faltante para poder anular la recepción.
+                if (cantidad.signum() > 0 || faltante.signum() > 0) {
                     JSONObject dataExtra = new JSONObject()
                             .put("key_compra_venta", lote.optString("key_compra_venta"))
                             .put("key_compra_venta_detalle", lote.optString("key_compra_venta_detalle"))
@@ -309,6 +311,162 @@ public class RecepcionTransito {
                 conectInstance.close();
             }
         }
+    }
+
+    /**
+     * producto/anularRecepcionTransito { key_empresa, key_usuario, key_recepcion_transito }
+     *
+     * Anula una recepción entera (todos sus lotes). Solo si después de ella no hubo ningún movimiento de esos lotes
+     * (ventas, traspasos, bajas u otra recepción): así el stock recibido sigue completo y el costo anterior se puede
+     * devolver sin descuadrar lo vendido. Los cardex de la recepción quedan con estado 0, el lote vuelve a su costo,
+     * faltante y estado anteriores, y se registra el asiento inverso.
+     */
+    public static void anularRecepcionTransito(JSONObject obj, SSSessionAbstract session) {
+        ConectInstance conectInstance = null;
+        try {
+            conectInstance = new ConectInstance();
+            conectInstance.Transacction();
+
+            String key_empresa = key(obj.optString("key_empresa"), "key_empresa");
+            String key_usuario = key(obj.optString("key_usuario"), "key_usuario");
+            String key_recepcion = key(obj.optString("key_recepcion_transito"), "key_recepcion_transito");
+
+            JSONArray movimientos = conectInstance.ejecutarConsultaArray("""
+                        select coalesce(json_agg(to_json(ic.*) order by ic.fecha_on), '[]'::json) as json
+                        from inventario_cardex ic
+                        join producto p on p.key = ic.key_producto
+                        where ic.estado > 0
+                          and ic.tipo = 'ingreso_transito'
+                          and ic.data->>'key_recepcion_transito' = '%s'
+                          and p.key_empresa = '%s'
+                    """.formatted(key_recepcion, key_empresa));
+            if (movimientos == null || movimientos.length() == 0) {
+                throw new Exception("La recepción no existe o ya fue anulada.");
+            }
+
+            String key_asiento = "";
+            JSONArray lotes = new JSONArray();
+            for (int i = 0; i < movimientos.length(); i++) {
+                JSONObject mov = movimientos.getJSONObject(i);
+                JSONObject movData = mov.optJSONObject("data") == null ? new JSONObject() : mov.getJSONObject("data");
+                String key_producto = key(mov.getString("key_producto"), "key_producto");
+                if (key_asiento.isEmpty() && !mov.isNull("key_asiento_contable")) {
+                    key_asiento = mov.optString("key_asiento_contable", "");
+                }
+
+                JSONObject lote = conectInstance.ejecutarConsultaObject("""
+                            select to_json(p.*) as json from producto p where p.key = '%s' for update
+                        """.formatted(key_producto));
+                BigDecimal posteriores = consultaNumero(conectInstance, """
+                            select json_build_object('n', count(*)) as json from inventario_cardex
+                            where key_producto = '%s' and estado > 0 and key <> '%s' and fecha_on >= '%s'
+                        """.formatted(key_producto, key(mov.getString("key"), "key_cardex"),
+                        mov.getString("fecha_on").replace("'", "")));
+                if (posteriores.signum() > 0) {
+                    throw new Exception("Después de esta recepción hubo movimientos de " + lote.optString("nombre")
+                            + " (ventas, traspasos, bajas u otra recepción). No se puede anular.");
+                }
+
+                conectInstance.ejecutarUpdate("update inventario_cardex set estado = 0 where key = '"
+                        + key(mov.getString("key"), "key_cardex") + "'");
+
+                BigDecimal faltanteAnulado = new BigDecimal(movData.optString("faltante", "0"));
+                BigDecimal faltanteQueda = dec(lote, "cantidad_faltante").subtract(faltanteAnulado);
+                BigDecimal recibidoQueda = consultaNumero(conectInstance, """
+                            select json_build_object('n', coalesce(sum(cantidad), 0)) as json from inventario_cardex
+                            where key_producto = '%s' and estado > 0
+                              and tipo in ('ingreso_transito', 'anulacion_ingreso_transito')
+                        """.formatted(key_producto));
+                String precioAnterior = movData.optString("precio_compra_anterior", "");
+                if (!precioAnterior.matches("-?[0-9]+(\\.[0-9]+)?")) {
+                    precioAnterior = lote.get("precio_compra").toString();
+                }
+                boolean sinNada = recibidoQueda.signum() <= 0 && faltanteQueda.signum() <= 0;
+                conectInstance.ejecutarUpdate("""
+                            update producto set
+                                estado_transito = '%s',
+                                precio_compra = %s,
+                                cantidad_faltante = %s,
+                                decision_faltante = %s
+                            where key = '%s'
+                        """.formatted(
+                        sinNada ? "en_transito" : "recibido_parcial",
+                        new BigDecimal(precioAnterior).toPlainString(),
+                        faltanteQueda.signum() > 0 ? faltanteQueda.toPlainString() : "null",
+                        faltanteQueda.signum() > 0 ? "decision_faltante" : "null",
+                        key_producto));
+
+                lotes.put(new JSONObject()
+                        .put("key_producto", key_producto)
+                        .put("modelo", lote.optString("nombre"))
+                        .put("cantidad_anulada", mov.get("cantidad"))
+                        .put("faltante_anulado", faltanteAnulado)
+                        .put("precio_compra", precioAnterior)
+                        .put("estado_transito", sinNada ? "en_transito" : "recibido_parcial"));
+            }
+
+            JSONObject data = new JSONObject().put("key_recepcion_transito", key_recepcion).put("lotes", lotes);
+            if (!key_asiento.isEmpty()) {
+                data.put("asiento_contable", asientoInverso(key_empresa, key_usuario, key(key_asiento, "key_asiento"),
+                        key_recepcion));
+            }
+            obj.put("data", data);
+            obj.put("estado", "exito");
+            conectInstance.commit();
+        } catch (Exception e) {
+            obj.put("estado", "error");
+            obj.put("error", e.getMessage());
+            e.printStackTrace();
+            if (conectInstance != null) {
+                conectInstance.rollback();
+            }
+        } finally {
+            if (conectInstance != null) {
+                conectInstance.close();
+            }
+        }
+    }
+
+    /** Pide a contabilidad las líneas del asiento de la recepción y registra el asiento con debe y haber cambiados. */
+    static JSONObject asientoInverso(String key_empresa, String key_usuario, String key_asiento, String key_recepcion)
+            throws Exception {
+        JSONObject send = new JSONObject()
+                .put("component", "asiento_contable_detalle")
+                .put("type", "getAll")
+                .put("key_asiento_contable", key_asiento);
+        JSONObject resp = Servisofts.SocketCliente.SocketCliente.sendSinc("contabilidad", send);
+        if (resp == null || !"exito".equals(resp.optString("estado")) || resp.optJSONObject("data") == null
+                || resp.getJSONObject("data").isEmpty()) {
+            throw new Exception("No se pudo leer el asiento de la recepción en contabilidad.");
+        }
+        JSONObject lineas = resp.getJSONObject("data");
+
+        AsientoContable asiento = new AsientoContable(AsientoContableTipo.traspaso);
+        asiento.descripcion = "Anulación de recepción de mercadería en tránsito";
+        asiento.observacion = "Anula la recepción " + key_recepcion;
+        asiento.key_empresa = key_empresa;
+        asiento.key_usuario = key_usuario;
+        for (String k : lineas.keySet()) {
+            JSONObject l = lineas.getJSONObject(k);
+            if (l.optInt("estado", 1) <= 0) {
+                continue;
+            }
+            double debe = l.isNull("debe") ? 0 : l.optDouble("debe", 0);
+            double haber = l.isNull("haber") ? 0 : l.optDouble("haber", 0);
+            double debeMe = l.isNull("debe_me") ? debe : l.optDouble("debe_me", debe);
+            double haberMe = l.isNull("haber_me") ? haber : l.optDouble("haber_me", haber);
+            boolean eraDebe = debe > 0;
+            double monto = eraDebe ? debe : haber;
+            if (monto <= 0) {
+                continue;
+            }
+            JSONObject tags = l.optJSONObject("tags") == null ? new JSONObject() : new JSONObject(l.getJSONObject("tags").toString());
+            tags.put("linea", "anulacion").put("key_usuario", key_usuario);
+            asiento.setDetalle(new AsientoContableDetalle(l.getString("key_cuenta_contable"),
+                    "Anulación: " + l.optString("descripcion", l.optString("glosa", "")),
+                    eraDebe ? "haber" : "debe", monto, eraDebe ? debeMe : haberMe, tags));
+        }
+        return asiento.enviar().getJSONObject("data");
     }
 
     // ---------- utilidades ----------
