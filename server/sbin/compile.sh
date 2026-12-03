@@ -1,6 +1,7 @@
+set -e
 rm -fr bin
 path_dir=${PWD##*/}   
-rm "${path_dir}.jar"
+rm -f "${path_dir}.jar"
 mkdir bin
 cd bin
 FILES="../lib/*"
@@ -13,6 +14,9 @@ rm -fr META-INF/*.SF
 rm -fr META-INF/*.RSA
 rm -fr META-INF/*.DSA
 rm -fr META-INF/MANIFEST.MF
+# module-info.class de los jars extraidos: si queda, javac trata bin/ como un modulo
+# y falla resolviendo "requires" que no estan en lib/ (ej: jakarta.websocket.client)
+rm -f module-info.class
 echo "Manifest-Version: 1.0" >> META-INF/MANIFEST.MF
 echo "Main-Class: App" >> META-INF/MANIFEST.MF
 echo "" >> META-INF/MANIFEST.MF
