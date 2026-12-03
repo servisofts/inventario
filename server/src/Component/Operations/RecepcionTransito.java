@@ -84,7 +84,9 @@ public class RecepcionTransito {
             String key_recepcion = SUtil.uuid();
             AsientoContable asiento = new AsientoContable(AsientoContableTipo.traspaso);
             asiento.descripcion = "Recepción de mercadería en tránsito";
-            asiento.observacion = obj.optString("observacion", "");
+            String observacion = obj.optString("observacion", "").trim();
+            // contabilidad rechaza el asiento sin observación (la app no la envía)
+            asiento.observacion = observacion.isEmpty() ? "Recepción de mercadería en tránsito" : observacion;
             asiento.key_empresa = key_empresa;
             asiento.key_usuario = key_usuario;
             BigDecimal totalAsiento = BigDecimal.ZERO;
