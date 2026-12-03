@@ -55,6 +55,18 @@ public class TipoProducto {
         }
     }
 
+    /**
+     * Copia de tags con key_centro_costo del tipo de producto (si lo tiene): contabilidad guarda el
+     * reparto 100 % a ese centro. Siempre copia, porque las operaciones reutilizan el mismo objeto tags.
+     */
+    public static JSONObject conCentro(JSONObject tags, JSONObject tipo_producto) {
+        JSONObject t = new JSONObject(tags.toString());
+        if (tipo_producto != null && tipo_producto.has("key_centro_costo") && !tipo_producto.isNull("key_centro_costo")
+                && !tipo_producto.optString("key_centro_costo", "").isEmpty())
+            t.put("key_centro_costo", tipo_producto.getString("key_centro_costo"));
+        return t;
+    }
+
     public static JSONObject getByKey(String key) {
         try {
             String consulta = "select get_by_key('" + COMPONENT + "', '" + key + "') as json";

@@ -152,7 +152,7 @@ public class CompraRapida {
                         "debe",
                         subtotal,
                         subtotal,
-                        tags));
+                        TipoProducto.conCentro(tags, tipo_producto)));
 
             }
 
