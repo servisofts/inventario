@@ -133,7 +133,7 @@ public class VentaRapida {
                             "haber",
                             totalCosto,
                             totalCosto * moneda.getDouble("tipo_cambio"),
-                            tags));
+                            TipoProducto.conCentro(tags, tipo_producto)));
 
                     asiento_contable.setDetalle(new AsientoContableDetalle(
                             key_cuenta_contable_gasto,
@@ -141,7 +141,7 @@ public class VentaRapida {
                             "debe",
                             totalCosto,
                             totalCosto * moneda.getDouble("tipo_cambio"),
-                            tags));
+                            TipoProducto.conCentro(tags, tipo_producto)));
 
                     if (totalDepreciacion > 0) {
                         if (!tipo_producto.has("key_cuenta_contable_depreciacion")
@@ -155,7 +155,7 @@ public class VentaRapida {
                                 "haber",
                                 totalDepreciacion,
                                 totalDepreciacion * moneda.getDouble("tipo_cambio"),
-                                tags));
+                                TipoProducto.conCentro(tags, tipo_producto)));
 
                     }
 
@@ -195,7 +195,7 @@ public class VentaRapida {
                         "haber",
                         ingreso - (ingreso * impuesto),
                         ingreso - (ingreso * impuesto) * moneda.getDouble("tipo_cambio"),
-                        tags));
+                        TipoProducto.conCentro(tags, tipo_producto)));
 
             }
 

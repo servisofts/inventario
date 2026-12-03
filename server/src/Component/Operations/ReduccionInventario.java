@@ -100,7 +100,7 @@ public class ReduccionInventario {
                         "debe",
                         montoPerdida,
                         montoPerdida,
-                        tags));
+                        TipoProducto.conCentro(tags, tipo_producto)));
 
                 asiento.setDetalle(new AsientoContableDetalle(
                         tipo_producto.getString("key_cuenta_contable"),
@@ -108,7 +108,7 @@ public class ReduccionInventario {
                         "haber",
                         montoPerdida,
                         montoPerdida,
-                        tags));
+                        TipoProducto.conCentro(tags, tipo_producto)));
             }
 
             JSONObject respuestaAsiento = asiento.enviar();
