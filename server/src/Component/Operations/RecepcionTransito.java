@@ -180,6 +180,7 @@ public class RecepcionTransito {
                         .put("key_modelo", modelo.getString("key"))
                         .put("key_compra_venta_transito", lote.optString("key_compra_venta"))
                         .put("key_recepcion_transito", key_recepcion);
+                tags = TipoProducto.conCentro(tags, tipoProducto); // centro de costo del tipo de producto (centros-costo)
                 String nombre = modelo.getString("descripcion");
 
                 // Faltante: a dónde va su valor y si cambia el costo del lote.
