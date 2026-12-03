@@ -396,6 +396,7 @@ public class ConteoManualInventario {
             asiento.key_empresa = key_empresa;
             asiento.key_usuario = obj.getString("key_usuario");
             boolean tieneDetalle = false;
+            java.util.List<String> partes = new java.util.ArrayList<>(); // para la glosa del comprobante
             JSONArray arr = conectInstance.ejecutarConsultaArray(consulta);
             JSONObject tags = new JSONObject();
 
@@ -414,6 +415,13 @@ public class ConteoManualInventario {
                 System.out.println("cantidad_ganancia: " + cantidad_ganancia);
                 tags.put("key_modelo", key_modelo);
                 tags.put("key_almacen", key_almacen);
+                // Centro de costo del tipo de producto (como la recepción y la venta) y una copia de tags por producto:
+                // antes todas las líneas compartían el mismo objeto y la baja quedaba "sin unidad" (demo Capsuplast).
+                String key_tipo_producto = conectInstance.ejecutarConsultaString(
+                        "select key_tipo_producto from modelo where key = '%s'".formatted(key_modelo));
+                JSONObject tagsItem = TipoProducto.conCentro(tags, TipoProducto.getByKey(key_tipo_producto));
+                String nombre = conectInstance.ejecutarConsultaString(
+                        "select descripcion from modelo where key = '%s'".formatted(key_modelo));
                 String cuenta_inventario = conectInstance.ejecutarConsultaString("""
                             SELECT tipo_producto.key_cuenta_contable
                             FROM modelo
@@ -433,10 +441,11 @@ public class ConteoManualInventario {
                         monto += m.optDouble("precio_compra", 0) * (-m.optDouble("cantidad", 0));
                     }
                     if (monto > 0) {
-                        asiento.setDetalle(new AsientoContableDetalle(cuenta_perdida, "Pérdida por Baja", "debe", monto,
-                                monto, tags));
+                        partes.add("baja de " + num(cantidad_baja) + " " + nombre);
+                        asiento.setDetalle(new AsientoContableDetalle(cuenta_perdida, "Baja por conteo: " + num(cantidad_baja) + " " + nombre, "debe", monto,
+                                monto, tagsItem));
                         asiento.setDetalle(new AsientoContableDetalle(cuenta_inventario, "Inventario", "haber", monto,
-                                monto, tags));
+                                monto, tagsItem));
                         tieneDetalle = true;
                     }
                 }
@@ -453,10 +462,11 @@ public class ConteoManualInventario {
                     }
 
                     if (monto > 0) {
-                        asiento.setDetalle(new AsientoContableDetalle(cuenta_perdida, "Pérdida por Merma", "debe",
-                                monto, monto, tags));
+                        partes.add("merma de " + num(cantidad_perdida) + " " + nombre);
+                        asiento.setDetalle(new AsientoContableDetalle(cuenta_perdida, "Merma por conteo: " + num(cantidad_perdida) + " " + nombre, "debe",
+                                monto, monto, tagsItem));
                         asiento.setDetalle(new AsientoContableDetalle(cuenta_inventario, "Inventario", "haber", monto,
-                                monto, tags));
+                                monto, tagsItem));
                         tieneDetalle = true;
                     }
                 }
@@ -474,9 +484,9 @@ public class ConteoManualInventario {
                     }
                     if (monto > 0) {
                         asiento.setDetalle(new AsientoContableDetalle(cuenta_inventario, "Inventario", "debe", monto,
-                                monto, tags));
+                                monto, tagsItem));
                         asiento.setDetalle(new AsientoContableDetalle(cuenta_ganancia, "Ganancia por Exceso", "haber",
-                                monto, monto, tags));
+                                monto, monto, tagsItem));
                         tieneDetalle = false;
                     }
                 }
@@ -484,7 +494,13 @@ public class ConteoManualInventario {
             conectInstance.ejecutarUpdate(
                     "UPDATE conteo_manual_inventario SET fecha_confirmacion = now() WHERE key = '" + key_conteo + "'");
             if (tieneDetalle) {
-                asiento.enviar();
+                if (!partes.isEmpty()) {
+                    String d = "Conteo de inventario: " + String.join(", ", partes);
+                    asiento.descripcion = d.length() > 150 ? d.substring(0, 149) + "…" : d;
+                    asiento.observacion = asiento.descripcion;
+                }
+                JSONObject asientoData = asiento.enviar().optJSONObject("data");
+                if (asientoData != null) obj.put("data", new JSONObject().put("asiento_contable", asientoData));
             }
             obj.put("estado", "exito");
             conectInstance.commit();
@@ -500,4 +516,8 @@ public class ConteoManualInventario {
         }
     }
 
+
+    private static String num(double v) {
+        return v == Math.rint(v) ? String.valueOf((long) v) : String.valueOf(v);
+    }
 }
