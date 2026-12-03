@@ -163,6 +163,7 @@ public class CostoImportacion {
                 lotes.put(new JSONObject()
                         .put("key_producto", l.key_producto)
                         .put("key_modelo", l.key_modelo)
+                        .put("key_compra_venta_detalle", f.opt("key_compra_venta_detalle"))
                         .put("modelo", f.optString("modelo"))
                         .put("unidad_medida", f.opt("unidad_medida"))
                         .put("tipo_producto", f.optString("tipo_producto"))
@@ -617,7 +618,7 @@ public class CostoImportacion {
         }
         JSONArray arr = c.ejecutarConsultaArray("""
                     select coalesce(json_agg(x order by x.fecha_on), '[]'::json) as json from (
-                        select p.key as key_producto, p.key_modelo, p.fecha_on, p.precio_compra, p.cantidad_compra,
+                        select p.key as key_producto, p.key_modelo, p.key_compra_venta_detalle, p.fecha_on, p.precio_compra, p.cantidad_compra,
                                p.estado_transito, p.cantidad_faltante, p.decision_faltante, p.key_almacen_transito,
                                m.descripcion as modelo, m.unidad_medida, m.precio_venta, m.key_tipo_producto,
                                tp.descripcion as tipo_producto,
