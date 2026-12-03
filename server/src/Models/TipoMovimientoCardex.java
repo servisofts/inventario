@@ -12,7 +12,10 @@ public enum TipoMovimientoCardex {
     perdida("Pérdida"),
     excedente("Excedente"),
     baja("Baja"),
-    anulacion_venta("Anulación de Venta");
+    anulacion_venta("Anulación de Venta"),
+    // Mercadería en tránsito: la compra en tránsito crea el lote sin cardex; la recepción le da el stock.
+    ingreso_transito("Ingreso de Mercadería en Tránsito"),
+    anulacion_ingreso_transito("Anulación de Ingreso en Tránsito");
 
     private final String descripcion;
 

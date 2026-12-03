@@ -930,6 +930,10 @@ public class Modelo {
             // del asiento de compra). Sin catálogo (null), el IVA de enviroment como antes.
             JSONArray netos = netosCompra(compra_venta.getString("key_empresa"), detalle, data.optBoolean("facturar", false));
 
+            // Mercadería en tránsito: el lote se crea con su costo pero sin cardex (sin stock) hasta la recepción
+            // (producto/recepcionTransito). Contabilidad la asienta en el ajuste mercaderia_transito.
+            boolean en_transito = data.optBoolean("en_transito", false);
+
             JSONArray productos = new JSONArray();
             for (int i = 0; i < detalle.length(); i++) {
                 JSONObject compra_detalle = detalle.getJSONObject(i);
@@ -961,6 +965,10 @@ public class Modelo {
                         : total_linea.divide(BigDecimal.valueOf(cantidad), 6, RoundingMode.HALF_UP).doubleValue();
                 JSONObject tipo_producto = TipoProducto.getByKey(modelo.getString("key_tipo_producto"));
                 compra_detalle.put("tipo_producto", tipo_producto);
+                if (en_transito && !"inventario".equals(tipo_producto.optString("tipo"))) {
+                    throw new Exception("Solo los productos de inventario pueden comprarse en tránsito: "
+                            + modelo.getString("descripcion"));
+                }
 
                 JSONObject producto = new JSONObject();
                 producto.put("key", SUtil.uuid());
@@ -974,24 +982,32 @@ public class Modelo {
                 producto.put("key_empresa", compra_venta.getString("key_empresa"));
                 producto.put("key_compra_venta_detalle", compra_detalle.getString("key"));
                 producto.put("fecha_vencimiento", compra_detalle.optString("fecha_vencimiento", null));
+                if (en_transito) {
+                    producto.put("cantidad_compra", cantidad);
+                    producto.put("estado_transito", "en_transito");
+                    producto.put("key_almacen_transito", almacen.getString("key"));
+                    producto.put("key_compra_venta", compra_venta.getString("key"));
+                }
                 conectInstance.insertObject("producto", producto);
                 producto.put("tipo_producto", tipo_producto);
 
-                JSONObject dataExtra = new JSONObject();
-                dataExtra.put("key_compra_venta", compra_venta.getString("key"));
-                dataExtra.put("key_compra_venta_detalle", compra_detalle.getString("key"));
-                dataExtra.put("precio_unitario_compra", precio_unitario_base);
+                if (!en_transito) {
+                    JSONObject dataExtra = new JSONObject();
+                    dataExtra.put("key_compra_venta", compra_venta.getString("key"));
+                    dataExtra.put("key_compra_venta_detalle", compra_detalle.getString("key"));
+                    dataExtra.put("precio_unitario_compra", precio_unitario_base);
 
-                JSONObject cardex = InventarioCardex.CrearMovimiento(
-                        producto.getString("key"),
-                        TipoMovimientoCardex.ingreso_compra,
-                        cantidad,
-                        almacen.getString("key"),
-                        data.getString("key_usuario"), dataExtra);
+                    JSONObject cardex = InventarioCardex.CrearMovimiento(
+                            producto.getString("key"),
+                            TipoMovimientoCardex.ingreso_compra,
+                            cantidad,
+                            almacen.getString("key"),
+                            data.getString("key_usuario"), dataExtra);
 
-                conectInstance.insertObject("inventario_cardex", cardex);
+                    conectInstance.insertObject("inventario_cardex", cardex);
 
-                producto.put("cardex", cardex);
+                    producto.put("cardex", cardex);
+                }
 
                 productos.put(producto);
             }
@@ -1020,6 +1036,31 @@ public class Modelo {
         }
     }
 
+    /**
+     * Mercadería en tránsito al anular una compra: si algún lote ya tiene recepciones, se rechaza (hay que anular
+     * primero las recepciones). Si no, los lotes en tránsito quedan con estado 0. No tienen cardex que revertir: el
+     * asiento lo invierte contabilidad por tags.linea = "transito".
+     */
+    static void anularLotesTransito(ConectInstance conectInstance, String key_compra_venta) throws Exception {
+        JSONObject recibidos = conectInstance.ejecutarConsultaObject("""
+                    select json_build_object('cantidad', count(*)) as json
+                    from producto p
+                    where p.key_compra_venta = '%s'
+                      and p.estado > 0
+                      and p.estado_transito is not null
+                      and (p.estado_transito <> 'en_transito'
+                           or exists (select 1 from inventario_cardex ic
+                                      where ic.key_producto = p.key and ic.estado > 0))
+                """.formatted(key_compra_venta));
+        if (recibidos != null && recibidos.optInt("cantidad", 0) > 0) {
+            throw new Exception("La compra tiene mercadería en tránsito ya recibida. Anule primero las recepciones.");
+        }
+        conectInstance.ejecutarUpdate("""
+                    update producto set estado = 0
+                    where key_compra_venta = '%s' and estado > 0 and estado_transito = 'en_transito'
+                """.formatted(key_compra_venta));
+    }
+
     public static void anular(JSONObject obj, SSSessionAbstract session, String tipo) {
         ConectInstance conectInstance = null;
         try {
@@ -1034,6 +1075,10 @@ public class Modelo {
             JSONObject compraVenta = obj.optJSONObject("compra_venta");
 
             String key_compra_venta = obj.optJSONObject("compra_venta").optString("key");
+
+            if (tipo.equals("compra")) {
+                anularLotesTransito(conectInstance, key_compra_venta);
+            }
 
             JSONObject cardex = SPGConect.ejecutarConsultaObject("""
                         select jsonb_object_agg(inventario_cardex.key, to_json(inventario_cardex.*))::json as json
