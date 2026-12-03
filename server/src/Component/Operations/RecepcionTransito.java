@@ -57,6 +57,57 @@ public class RecepcionTransito {
     }
 
     /**
+     * producto/getRecepcionesTransito { key_empresa, key_almacen?, limite? (20 por defecto, máx. 100) }
+     * → data: recepciones vigentes (con algún ingreso_transito activo), la más nueva primero:
+     * [{ key_recepcion_transito, fecha_on, key_almacen, key_usuario, key_asiento_contable, cantidad, faltante,
+     *    productos: [{ key_producto, modelo, cantidad, faltante, decision }] }]
+     * Sirve para anular una recepción después (anularRecepcionTransito).
+     */
+    public static void getRecepcionesTransito(JSONObject obj, SSSessionAbstract session) {
+        try {
+            String key_empresa = key(obj.optString("key_empresa"), "key_empresa");
+            String key_almacen = obj.optString("key_almacen", "");
+            String filtroAlmacen = key_almacen.isEmpty() ? ""
+                    : " and ic.key_almacen = '" + key(key_almacen, "key_almacen") + "'";
+            int limite = Math.max(1, Math.min(100, obj.optInt("limite", 20)));
+            JSONArray data = SPGConect.ejecutarConsultaArray("""
+                        select coalesce(json_agg(r order by r.fecha_on desc), '[]'::json) as json from (
+                            select ic.data->>'key_recepcion_transito' as key_recepcion_transito,
+                                   min(ic.fecha_on) as fecha_on,
+                                   (array_agg(ic.key_almacen))[1] as key_almacen,
+                                   (array_agg(ic.key_usuario))[1] as key_usuario,
+                                   (array_agg(ic.key_asiento_contable) filter (where ic.key_asiento_contable is not null))[1]
+                                       as key_asiento_contable,
+                                   sum(ic.cantidad) as cantidad,
+                                   sum(coalesce(nullif(ic.data->>'faltante', '')::numeric, 0)) as faltante,
+                                   json_agg(json_build_object(
+                                       'key_producto', ic.key_producto,
+                                       'modelo', coalesce(m.descripcion, p.nombre),
+                                       'cantidad', ic.cantidad,
+                                       'faltante', ic.data->>'faltante',
+                                       'decision', ic.data->>'decision') order by ic.fecha_on) as productos
+                            from inventario_cardex ic
+                            join producto p on p.key = ic.key_producto
+                            left join modelo m on m.key = p.key_modelo
+                            where ic.estado > 0
+                              and ic.tipo = 'ingreso_transito'
+                              and ic.data->>'key_recepcion_transito' is not null
+                              and p.key_empresa = '%s'%s
+                            group by ic.data->>'key_recepcion_transito'
+                            order by min(ic.fecha_on) desc
+                            limit %d
+                        ) r
+                    """.formatted(key_empresa, filtroAlmacen, limite));
+            obj.put("data", data == null ? new JSONArray() : data);
+            obj.put("estado", "exito");
+        } catch (Exception e) {
+            obj.put("estado", "error");
+            obj.put("error", e.getMessage());
+            e.printStackTrace();
+        }
+    }
+
+    /**
      * producto/recepcionTransito {
      *   key_empresa, key_usuario, key_almacen? (si no, el almacén destino de la compra), final (bool), observacion?,
      *   detalle: [{ key_producto, cantidad, decision? (con final y faltante), key_cuenta_contable? }]

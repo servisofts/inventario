@@ -63,6 +63,9 @@ public class Producto {
             case "getTransito":
                 Component.Operations.RecepcionTransito.getTransito(obj, session);
                 break;
+            case "getRecepcionesTransito":
+                Component.Operations.RecepcionTransito.getRecepcionesTransito(obj, session);
+                break;
             case "recepcionTransito":
                 Component.Operations.RecepcionTransito.recepcionTransito(obj, session);
                 break;
