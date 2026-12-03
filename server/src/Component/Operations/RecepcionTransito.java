@@ -370,8 +370,8 @@ public class RecepcionTransito {
     /**
      * producto/anularRecepcionTransito { key_empresa, key_usuario, key_recepcion_transito }
      *
-     * Anula una recepción entera (todos sus lotes). Solo si después de ella no hubo ningún movimiento de esos lotes
-     * (ventas, traspasos, bajas u otra recepción): así el stock recibido sigue completo y el costo anterior se puede
+     * Anula una recepción entera (todos sus lotes). Solo si después de ella los movimientos de esos lotes se compensan
+     * en cada almacén (ninguno, o una venta y su anulación): así el stock recibido sigue completo y el costo anterior se puede
      * devolver sin descuadrar lo vendido. Los cardex de la recepción quedan con estado 0, el lote vuelve a su costo,
      * faltante y estado anteriores, y se registra el asiento inverso.
      */
@@ -411,14 +411,19 @@ public class RecepcionTransito {
                 JSONObject lote = conectInstance.ejecutarConsultaObject("""
                             select to_json(p.*) as json from producto p where p.key = '%s' for update
                         """.formatted(key_producto));
+                // Movimientos posteriores del lote que no se compensan, por almacén. Una venta anulada (egreso y su
+                // anulación) suma 0 y no impide anular; un traspaso a otro almacén sí (el stock ya no está donde entró).
                 BigDecimal posteriores = consultaNumero(conectInstance, """
-                            select json_build_object('n', count(*)) as json from inventario_cardex
-                            where key_producto = '%s' and estado > 0 and key <> '%s' and fecha_on >= '%s'
+                            select json_build_object('n', count(*)) as json from (
+                                select key_almacen from inventario_cardex
+                                where key_producto = '%s' and estado > 0 and key <> '%s' and fecha_on >= '%s'
+                                group by key_almacen having abs(sum(cantidad)) > 0.000001
+                            ) x
                         """.formatted(key_producto, key(mov.getString("key"), "key_cardex"),
                         mov.getString("fecha_on").replace("'", "")));
                 if (posteriores.signum() > 0) {
                     throw new Exception("Después de esta recepción hubo movimientos de " + lote.optString("nombre")
-                            + " (ventas, traspasos, bajas u otra recepción). No se puede anular.");
+                            + " que siguen vigentes (ventas, traspasos, bajas u otra recepción). Anúlelos antes o no se puede anular.");
                 }
 
                 conectInstance.ejecutarUpdate("update inventario_cardex set estado = 0 where key = '"
