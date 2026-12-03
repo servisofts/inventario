@@ -59,6 +59,13 @@ public class Producto {
             case "getAllByKeys":
                 getAllByKeys(obj, session);
                 break;
+            // Mercadería en tránsito (Component/Operations/RecepcionTransito)
+            case "getTransito":
+                Component.Operations.RecepcionTransito.getTransito(obj, session);
+                break;
+            case "recepcionTransito":
+                Component.Operations.RecepcionTransito.recepcionTransito(obj, session);
+                break;
         }
     }
 
