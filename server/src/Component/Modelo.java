@@ -1079,6 +1079,7 @@ public class Modelo {
             String key_compra_venta = obj.optJSONObject("compra_venta").optString("key");
 
             if (tipo.equals("compra")) {
+                Component.Operations.CostoImportacion.exigirSinCostos(conectInstance, key_compra_venta);
                 anularLotesTransito(conectInstance, key_compra_venta);
             }
 

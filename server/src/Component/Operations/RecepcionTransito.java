@@ -425,6 +425,16 @@ public class RecepcionTransito {
                     throw new Exception("Después de esta recepción hubo movimientos de " + lote.optString("nombre")
                             + " que siguen vigentes (ventas, traspasos, bajas u otra recepción). Anúlelos antes o no se puede anular.");
                 }
+                // Un costo de importación posterior (cardex costo_adicional, cantidad 0) subió el costo del lote: volver al
+                // precio anterior de la recepción lo borraría. Se anula primero el costo.
+                BigDecimal costos = consultaNumero(conectInstance, """
+                            select json_build_object('n', count(*)) as json from inventario_cardex
+                            where key_producto = '%s' and estado > 0 and tipo = '%s' and fecha_on >= '%s'
+                        """.formatted(key_producto, CostoImportacion.TIPO_CARDEX, mov.getString("fecha_on").replace("'", "")));
+                if (costos.signum() > 0) {
+                    throw new Exception("Después de esta recepción se cargó un costo de importación a " + lote.optString("nombre")
+                            + ". Anule primero ese costo.");
+                }
 
                 conectInstance.ejecutarUpdate("update inventario_cardex set estado = 0 where key = '"
                         + key(mov.getString("key"), "key_cardex") + "'");

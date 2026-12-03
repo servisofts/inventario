@@ -72,6 +72,19 @@ public class Producto {
             case "anularRecepcionTransito":
                 Component.Operations.RecepcionTransito.anularRecepcionTransito(obj, session);
                 break;
+            // Costo de importación (Component/Operations/CostoImportacion)
+            case "getCosteoCompra":
+                Component.Operations.CostoImportacion.getCosteoCompra(obj, session);
+                break;
+            case "getCostosImportacion":
+                Component.Operations.CostoImportacion.getCostosImportacion(obj, session);
+                break;
+            case "costoAdicional":
+                Component.Operations.CostoImportacion.costoAdicional(obj, session);
+                break;
+            case "anularCostoAdicional":
+                Component.Operations.CostoImportacion.anularCostoAdicional(obj, session);
+                break;
         }
     }
 
