@@ -31,6 +31,9 @@ public class Suscripcion {
             case "getByKeyCliente":
                 getByKeyCliente(obj, session);
                 break;
+            case "editarAcceso":
+                editarAcceso(obj, session);
+                break;
         }
     }
 
@@ -111,6 +114,32 @@ public class Suscripcion {
             data.put("key_usuario", obj.getString("key_usuario"));
             SPGConect.editObject(COMPONENT, data);
             obj.put("data", data);
+            obj.put("estado", "exito");
+        } catch (Exception e) {
+            obj.put("estado", "error");
+            obj.put("error", e.getMessage());
+            e.printStackTrace();
+        }
+    }
+
+    /**
+     * Datos de acceso de una suscripción, sin tocar fecha_on ni el resto: ingresos_consumidos_iniciales (ingresos
+     * ya usados antes de S-ERP, cuentan para el límite total del plan) y key_horario (horario elegido; vacío = el
+     * del plan). data: key + los campos a cambiar.
+     */
+    public static void editarAcceso(JSONObject obj, SSSessionAbstract session) {
+        try {
+            JSONObject data = obj.getJSONObject("data");
+            JSONObject edit = new JSONObject().put("key", data.getString("key"));
+            if (data.has("ingresos_consumidos_iniciales")) {
+                int n = data.optInt("ingresos_consumidos_iniciales", -1);
+                if (n < 0) throw new Exception("ingresos_consumidos_iniciales debe ser un entero mayor o igual a 0");
+                edit.put("ingresos_consumidos_iniciales", n);
+            }
+            if (data.has("key_horario")) edit.put("key_horario", data.optString("key_horario", ""));
+            if (edit.length() == 1) throw new Exception("Nada que cambiar: mande ingresos_consumidos_iniciales o key_horario");
+            SPGConect.editObject(COMPONENT, edit);
+            obj.put("data", edit);
             obj.put("estado", "exito");
         } catch (Exception e) {
             obj.put("estado", "error");
