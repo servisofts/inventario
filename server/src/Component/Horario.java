@@ -22,6 +22,9 @@ public class Horario {
             case "getAll":
                 getAll(obj, session);
                 break;
+            case "getByKey":
+                getByKey(obj, session);
+                break;
             case "guardar":
                 guardar(obj, session);
                 break;
@@ -38,6 +41,17 @@ public class Horario {
     public static JSONArray getAll(String key_empresa) throws Exception {
         String s = SPGConect.ejecutarConsultaString("select get_horarios(" + q(key_empresa) + ") as json");
         return s == null ? new JSONArray() : new JSONArray(s);
+    }
+
+    public static void getByKey(JSONObject obj, SSSessionAbstract session) {
+        try {
+            obj.put("data", SPGConect.ejecutarConsultaObject("select get_by_key('" + COMPONENT + "', " + q(obj.getString("key")) + ") as json"));
+            obj.put("estado", "exito");
+        } catch (Exception e) {
+            obj.put("estado", "error");
+            obj.put("error", e.getMessage());
+            e.printStackTrace();
+        }
     }
 
     public static void getAll(JSONObject obj, SSSessionAbstract session) {
