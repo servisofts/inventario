@@ -101,21 +101,59 @@ public class Asistencia {
     }
 
     /**
+     * Sucursal del ingreso (§8 G): marca en cada fila si el plan da acceso en key_sucursal (entra_aqui) y sus
+     * sucursales_acceso (modelo.key_sucursales_acceso; null = solo la sucursal donde se vendió, sucursal_venta).
+     * Sin key_sucursal no marca nada.
+     */
+    public static void marcarSucursal(JSONArray filas, String key_sucursal) throws Exception {
+        if (key_sucursal == null || key_sucursal.isEmpty() || filas.length() == 0) return;
+        StringBuilder keys = new StringBuilder();
+        for (int i = 0; i < filas.length(); i++) {
+            String km = filas.getJSONObject(i).optString("key_modelo", "");
+            if (!km.isEmpty()) keys.append(keys.length() > 0 ? "," : "").append(q(km));
+        }
+        JSONObject acceso = new JSONObject();
+        if (keys.length() > 0) {
+            String s = SPGConect.ejecutarConsultaString("select json_object_agg(key, key_sucursales_acceso) as json from modelo where key in ("
+                    + keys + ") and key_sucursales_acceso is not null");
+            if (s != null) acceso = new JSONObject(s);
+        }
+        for (int i = 0; i < filas.length(); i++) {
+            JSONObject f = filas.getJSONObject(i);
+            JSONArray ks = acceso.optJSONArray(f.optString("key_modelo", ""));
+            boolean entra = false;
+            if (ks == null) entra = key_sucursal.equals(f.optString("key_sucursal"));
+            else for (int j = 0; j < ks.length(); j++) if (key_sucursal.equals(ks.optString(j))) entra = true;
+            f.put("entra_aqui", entra).put("sucursales_acceso", ks == null ? JSONObject.NULL : ks)
+                    .put("sucursal_venta", f.optString("key_sucursal"));
+        }
+    }
+
+    /**
      * Resumen para un cliente: permitido, la suscripción que se usaría, el motivo si no puede entrar y lo que le
-     * queda. Si se pide una suscripción y pasa, se usa esa; si no, la primera que pase.
+     * queda. Si se pide una suscripción y pasa, se usa esa; si no, la primera que pase. Si las filas vienen marcadas
+     * con la sucursal (marcarSucursal), entre las que pasan prefiere una que dé acceso ahí; si ninguna lo da, agrega
+     * aviso_sucursal (por ahora solo avisa: no rechaza, §8).
      */
     public static JSONObject resumen(JSONArray filas, String key_suscripcion) {
-        JSONObject elegida = null, pedida = null;
+        JSONObject elegida = null, pedida = null, aqui = null;
         for (int i = 0; i < filas.length(); i++) {
             JSONObject f = filas.getJSONObject(i);
             if (key_suscripcion != null && key_suscripcion.equals(f.optString("key_suscripcion"))) pedida = f;
             if (elegida == null && f.optBoolean("permitido")) elegida = f;
+            if (aqui == null && f.optBoolean("permitido") && f.optBoolean("entra_aqui")) aqui = f;
         }
-        if (pedida != null && pedida.optBoolean("permitido")) elegida = pedida;
+        if (aqui != null && elegida != null && !elegida.optBoolean("entra_aqui", true)) elegida = aqui;
+        if (pedida != null && pedida.optBoolean("permitido")
+                && (pedida.optBoolean("entra_aqui", true) || aqui == null)) elegida = pedida;
         JSONObject r = new JSONObject().put("suscripciones", filas);
         if (elegida != null) {
             r.put("permitido", true).put("key_suscripcion", elegida.getString("key_suscripcion"))
                     .put("plan", elegida.optString("plan")).put("restante", elegida.opt("restante"));
+            if (elegida.has("entra_aqui")) {
+                r.put("entra_aqui", elegida.getBoolean("entra_aqui"));
+                if (!elegida.getBoolean("entra_aqui")) r.put("aviso_sucursal", avisoSucursal(elegida));
+            }
             return r;
         }
         r.put("permitido", false);
@@ -130,12 +168,24 @@ public class Asistencia {
         return r;
     }
 
-    /** asistencia/estadoAcceso: key_empresa, key_cliente, fecha opcional (hora local), con_horario (true). */
+    /** Texto del aviso cuando el plan no da acceso en la sucursal del ingreso. */
+    static String avisoSucursal(JSONObject f) {
+        return f.isNull("sucursales_acceso") || !f.has("sucursales_acceso")
+                ? "Su plan da acceso solo en la sucursal donde se vendió"
+                : f.getJSONArray("sucursales_acceso").length() == 0 ? "Su plan no da acceso en ninguna sucursal"
+                        : "Su plan no da acceso en esta sucursal";
+    }
+
+    /**
+     * asistencia/estadoAcceso: key_empresa, key_cliente, fecha opcional (hora local), con_horario (true),
+     * key_sucursal opcional (marca entra_aqui y aviso_sucursal).
+     */
     public static void estadoAcceso(JSONObject obj, SSSessionAbstract session) {
         try {
             LocalDateTime ahora = fecha(obj.optString("fecha", null));
             JSONArray filas = evaluar(obj.getString("key_empresa"), obj.getString("key_cliente"), ahora,
                     obj.optBoolean("con_horario", true));
+            marcarSucursal(filas, obj.optString("key_sucursal", ""));
             obj.put("data", resumen(filas, obj.optString("key_suscripcion", null)).put("fecha", ahora.format(FORMATO)));
             obj.put("estado", "exito");
         } catch (Exception e) {
@@ -176,7 +226,9 @@ public class Asistencia {
 
             if (!key_empresa.isEmpty() && !key_cliente.isEmpty()) {
                 String pedida = data.optString("key_suscripcion", "");
-                JSONObject acceso = resumen(evaluar(key_empresa, key_cliente, ahora, true), pedida.isEmpty() ? null : pedida);
+                JSONArray filas = evaluar(key_empresa, key_cliente, ahora, true);
+                marcarSucursal(filas, data.optString("key_sucursal", ""));
+                JSONObject acceso = resumen(filas, pedida.isEmpty() ? null : pedida);
                 if (!acceso.getBoolean("permitido") && !forzar) {
                     obj.put("estado", "error");
                     obj.put("error", acceso.getString("motivo"));
@@ -187,6 +239,8 @@ public class Asistencia {
                     if (acceso.has("key_suscripcion")) data.put("key_suscripcion", acceso.getString("key_suscripcion"));
                 }
                 if (!acceso.getBoolean("permitido")) obj.put("forzado", acceso.getString("motivo"));
+                // Sucursal (§8): por ahora solo avisa; el ingreso se registra igual.
+                if (acceso.has("aviso_sucursal")) obj.put("aviso_sucursal", acceso.getString("aviso_sucursal"));
             }
 
             data.put("key", SUtil.uuid());
